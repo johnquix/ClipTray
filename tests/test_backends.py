@@ -7,48 +7,61 @@ import sys
 import unittest
 from pathlib import Path
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+ROOT_DIR = Path(__file__).resolve().parents[1]
+SRC_DIR = ROOT_DIR / "src"
+for path in (str(ROOT_DIR), str(SRC_DIR)):
+    if path not in sys.path:
+        sys.path.insert(0, path)
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-
-from PyQt6.QtWidgets import QApplication
-
-from cliptray.backends import (
-    ClipboardBackend,
+from cliptray.history import ClipboardHistory
+from cliptray.platform_info import (
     RestoreGuard,
     detect_autopaste_support,
     detect_backend_mode,
-    normalize_image_to_png,
+    escape_menu_text,
 )
-from cliptray.history import ClipboardHistory
-from cliptray.tray import ClipTrayApp, escape_menu_text
 from tests.test_history import make_minimal_png
 
+try:
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PyQt6.QtWidgets import QApplication
 
-class _FakeBackend(ClipboardBackend):
-    def __init__(self) -> None:
-        super().__init__()
-        self.set_text_calls: list[str] = []
-        self.set_image_calls: list[bytes] = []
-        self.paste_calls = 0
+    from cliptray.backends import ClipboardBackend, normalize_image_to_png
+    from cliptray.tray import ClipTrayApp
 
-    def set_text(self, text: str) -> bool:
-        self.set_text_calls.append(text)
-        return True
+    HAS_PYQT6 = True
+except ImportError:
+    HAS_PYQT6 = False
+    QApplication = None  # type: ignore[assignment]
+    ClipboardBackend = object  # type: ignore[assignment,misc]
 
-    def set_image(self, png_bytes: bytes) -> bool:
-        self.set_image_calls.append(png_bytes)
-        return True
 
-    def paste_active(self) -> bool:
-        self.paste_calls += 1
-        return True
+if HAS_PYQT6:
+
+    class _FakeBackend(ClipboardBackend):
+        def __init__(self) -> None:
+            super().__init__()
+            self.set_text_calls: list[str] = []
+            self.set_image_calls: list[bytes] = []
+            self.paste_calls = 0
+
+        def set_text(self, text: str) -> bool:
+            self.set_text_calls.append(text)
+            return True
+
+        def set_image(self, png_bytes: bytes) -> bool:
+            self.set_image_calls.append(png_bytes)
+            return True
+
+        def paste_active(self) -> bool:
+            self.paste_calls += 1
+            return True
 
 
 class TestBackendsAndTrayHelpers(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls._app = QApplication.instance() or QApplication([])
+        cls._app = QApplication.instance() or QApplication([]) if HAS_PYQT6 else None
 
     def test_detect_backend_mode_selects_gnome_wayland(self) -> None:
         mode = detect_backend_mode(
@@ -77,6 +90,7 @@ class TestBackendsAndTrayHelpers(unittest.TestCase):
         self.assertTrue(ok)
         self.assertIn("cliptray-gnome@local", method)
 
+    @unittest.skipUnless(HAS_PYQT6, "PyQt6 not installed")
     def test_normalize_image_to_png_accepts_valid_png_and_rejects_oversized(self) -> None:
         png = make_minimal_png(10, 6)
         parsed = normalize_image_to_png(png, max_bytes=1024)
@@ -108,7 +122,9 @@ class TestBackendsAndTrayHelpers(unittest.TestCase):
     def test_escape_menu_text_doubles_ampersands_for_qt_labels(self) -> None:
         self.assertEqual(escape_menu_text("https://example.com?a=1&b=2"), "https://example.com?a=1&&b=2")
 
+    @unittest.skipUnless(HAS_PYQT6, "PyQt6 not installed")
     def test_tray_restore_triggers_autopaste_when_enabled_and_skips_when_disabled(self) -> None:
+        assert self._app is not None
         png = make_minimal_png(5, 5)
         history = ClipboardHistory()
         history.add_text("hello")

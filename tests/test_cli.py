@@ -2,15 +2,21 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+SRC_DIR = REPO_ROOT / "src"
+if str(SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(SRC_DIR))
 CLI_BIN = str(REPO_ROOT / "cliptray")
 
 
@@ -129,6 +135,22 @@ class TestCli(unittest.TestCase):
             self.assertFalse((home / ".local" / "bin" / "cliptray").exists())
             self.assertFalse((config / "autostart" / "cliptray.desktop").exists())
             self.assertFalse((data / "gnome-shell" / "extensions" / "cliptray-gnome@local").exists())
+
+    def test_cli_works_without_pyqt6_and_run_exits_two(self) -> None:
+        from cliptray import cli
+
+        with mock.patch.dict(sys.modules, {"PyQt6": None, "PyQt6.QtWidgets": None, "cliptray.tray": None}):
+            out = io.StringIO()
+            with redirect_stdout(out):
+                code = cli.main(["doctor", "--json"])
+            self.assertEqual(code, 0)
+            self.assertIn("backend_mode", json.loads(out.getvalue()))
+
+            err = io.StringIO()
+            with redirect_stderr(err):
+                run_code = cli.main(["run"])
+            self.assertEqual(run_code, 2)
+            self.assertIn("PyQt6", err.getvalue())
 
 
 if __name__ == "__main__":

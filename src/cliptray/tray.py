@@ -12,6 +12,7 @@ from PyQt6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from cliptray.backends import ClipboardBackend, create_backend
 from cliptray.history import ClipboardHistory, HistoryEntry, format_entry_label, get_history_path
+from cliptray.platform_info import escape_menu_text
 
 
 def make_clipboard_icon() -> QIcon:
@@ -45,11 +46,6 @@ def make_clipboard_icon() -> QIcon:
         painter.end()
         icon.addPixmap(pixmap)
     return icon
-
-
-def escape_menu_text(text: str) -> str:
-    """Escape ampersands so Qt does not turn text characters into mnemonics."""
-    return text.replace("&", "&&")
 
 
 def make_thumbnail_icon(png_bytes: bytes, size: int = 24) -> QIcon:

@@ -5,13 +5,13 @@
 ```text
 cliptray/
   cliptray                        # Root CLI and tray executable
-  src/cliptray/                   # Core Python package (history, backends, tray, cli)
+  src/cliptray/                   # Core Python package (history, platform_info, backends, tray, cli)
   gnome-extension/cliptray-gnome@local/  # Companion GNOME Shell Wayland clipboard bridge
   docs/specs/                     # Behavioral feature specs
   tests/                          # Offline unit and CLI tests
 ```
 
-- **Run offline test suite:** `PYTHONPATH=src python3 -m unittest discover -s tests -v`
+- **Run offline test suite:** `python3 -m unittest discover -s tests -v` (Qt-only tests skip cleanly on headless hosts without `PyQt6`)
 - **Check environment & backends:** `./cliptray doctor`
 - **Preview installation actions:** `./cliptray install --dry-run`
 - **Run tray app:** `./cliptray run`

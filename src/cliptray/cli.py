@@ -12,14 +12,14 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from cliptray import __version__
-from cliptray.backends import (
+from cliptray.history import MAX_HISTORY_ITEMS, ClipboardHistory, format_entry_label, get_history_path
+from cliptray.platform_info import (
     DBUS_INTERFACE,
     DBUS_PATH,
     DBUS_SERVICE,
     detect_autopaste_support,
     detect_backend_mode,
 )
-from cliptray.history import MAX_HISTORY_ITEMS, ClipboardHistory, format_entry_label, get_history_path
 
 GNOME_EXT_UUID = "cliptray-gnome@local"
 APPINDICATOR_EXT_UUID = "appindicatorsupport@rgcjonas.gmail.com"
@@ -426,7 +426,14 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         if args.command == "run":
-            from cliptray.tray import run_tray
+            try:
+                from cliptray.tray import run_tray
+            except ImportError as exc:
+                print(
+                    f"Error: GUI dependencies missing ({exc}). Install PyQt6 to run the ClipTray tray icon.",
+                    file=sys.stderr,
+                )
+                return 2
 
             return run_tray(
                 persist=not args.no_persist,
