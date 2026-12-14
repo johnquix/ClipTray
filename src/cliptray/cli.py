@@ -12,8 +12,14 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from cliptray import __version__
-from cliptray.backends import DBUS_INTERFACE, DBUS_PATH, DBUS_SERVICE, detect_backend_mode
-from cliptray.history import MAX_HISTORY_ITEMS, ClipboardHistory, format_preview, get_history_path
+from cliptray.backends import (
+    DBUS_INTERFACE,
+    DBUS_PATH,
+    DBUS_SERVICE,
+    detect_autopaste_support,
+    detect_backend_mode,
+)
+from cliptray.history import MAX_HISTORY_ITEMS, ClipboardHistory, format_entry_label, get_history_path
 
 GNOME_EXT_UUID = "cliptray-gnome@local"
 APPINDICATOR_EXT_UUID = "appindicatorsupport@rgcjonas.gmail.com"
@@ -75,15 +81,24 @@ def collect_diagnostics(env: Mapping[str, str] | None = None) -> dict[str, Any]:
     source = env if env is not None else os.environ
     paths = get_user_paths(source)
     enabled_exts = _enabled_gnome_extensions()
+    mode = detect_backend_mode(source)
+    autopaste_ok, autopaste_method = detect_autopaste_support(mode)
 
     return {
         "version": __version__,
         "desktop": source.get("XDG_CURRENT_DESKTOP", "") or "unknown",
         "session_type": source.get("XDG_SESSION_TYPE", "") or "unknown",
-        "backend_mode": detect_backend_mode(source),
+        "backend_mode": mode,
+        "auto_paste": {
+            "supported": autopaste_ok,
+            "method": autopaste_method,
+        },
         "tools": {
             "wl_paste": shutil.which("wl-paste") is not None,
             "wl_copy": shutil.which("wl-copy") is not None,
+            "ydotool": shutil.which("ydotool") is not None,
+            "wtype": shutil.which("wtype") is not None,
+            "xdotool": shutil.which("xdotool") is not None,
             "gnome_extensions": shutil.which("gnome-extensions") is not None,
         },
         "gnome": {
@@ -179,7 +194,7 @@ def run_install(dry_run: bool = False, as_json: bool = False) -> int:
         for warn in warnings:
             print(f"Warning: {warn}", file=sys.stderr)
         if not dry_run and source_ext.exists() and "GNOME" in os.environ.get("XDG_CURRENT_DESKTOP", "").upper():
-            print("Note: Log out and back in if GNOME Shell has not yet loaded new local extensions.", file=sys.stderr)
+            print("Note: Log out and back in so GNOME Shell reloads the updated extension.", file=sys.stderr)
     return 0
 
 
@@ -232,24 +247,33 @@ def run_list(limit: int, as_json: bool, storage_path: Path | None = None) -> int
         return 2
     history = ClipboardHistory(storage_path=storage_path or get_history_path())
     history.load()
-    items = history.items[:limit]
+    entries = history.entries[:limit]
 
     if as_json:
-        print(
-            json.dumps(
-                [{"index": i + 1, "preview": format_preview(text), "text": text} for i, text in enumerate(items)],
-                ensure_ascii=False,
-                indent=2,
-            )
-        )
+        rows = []
+        for i, entry in enumerate(entries, start=1):
+            row: dict[str, Any] = {
+                "index": i,
+                "kind": entry.kind,
+                "preview": format_entry_label(entry),
+            }
+            if entry.kind == "text":
+                row["text"] = entry.text
+            else:
+                row["sha256"] = entry.sha256
+                row["width"] = entry.width
+                row["height"] = entry.height
+                row["byte_size"] = entry.byte_size
+            rows.append(row)
+        print(json.dumps(rows, ensure_ascii=False, indent=2))
         return 0
 
-    if not items:
+    if not entries:
         print("Clipboard history is empty.")
         return 0
 
-    for i, text in enumerate(items, start=1):
-        print(f"{i:>2}. {format_preview(text)}")
+    for i, entry in enumerate(entries, start=1):
+        print(f"{i:>2}. {format_entry_label(entry)}")
     return 0
 
 
@@ -258,7 +282,7 @@ def run_clear(dry_run: bool, as_json: bool, storage_path: Path | None = None) ->
     path = storage_path or get_history_path()
     history = ClipboardHistory(storage_path=path)
     history.load()
-    count = len(history.items)
+    count = len(history.entries)
 
     if not dry_run:
         history.clear()
@@ -281,6 +305,7 @@ def run_doctor(as_json: bool) -> int:
     print(f"ClipTray {info['version']}")
     print(f"Desktop: {info['desktop']} ({info['session_type']})")
     print(f"Backend: {info['backend_mode']}")
+    print(f"Auto-paste: supported={info['auto_paste']['supported']} ({info['auto_paste']['method']})")
     print(f"wl-paste/wl-copy: {'ok' if info['tools']['wl_paste'] and info['tools']['wl_copy'] else 'missing'}")
     print(
         f"GNOME AppIndicator: installed={info['gnome']['appindicator_installed']} "
@@ -310,6 +335,7 @@ def build_parser() -> argparse.ArgumentParser:
             "  cliptray doctor\n"
             "  cliptray install --dry-run\n"
             "  cliptray run\n"
+            "  cliptray run --no-auto-paste\n"
             "  cliptray list -n 10 --json\n"
             "  cliptray clear --dry-run\n\n"
             "Environment:\n"
@@ -328,9 +354,14 @@ def build_parser() -> argparse.ArgumentParser:
         parents=[common],
         formatter_class=argparse.RawDescriptionHelpFormatter,
         help="Start the ClipTray system tray icon",
-        epilog="Examples:\n  cliptray run\n  cliptray run --no-persist",
+        epilog="Examples:\n  cliptray run\n  cliptray run --no-auto-paste\n  cliptray run --no-persist",
     )
     p_run.add_argument("--no-persist", action="store_true", help="Keep history only in memory for this session")
+    p_run.add_argument(
+        "--no-auto-paste",
+        action="store_true",
+        help="Copy selected item to clipboard without simulating Ctrl+V",
+    )
 
     p_list = sub.add_parser(
         "list",
@@ -397,7 +428,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "run":
             from cliptray.tray import run_tray
 
-            return run_tray(persist=not args.no_persist)
+            return run_tray(
+                persist=not args.no_persist,
+                auto_paste=not args.no_auto_paste,
+            )
         if args.command == "list":
             return run_list(limit=args.limit, as_json=args.json)
         if args.command == "clear":

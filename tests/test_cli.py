@@ -33,21 +33,39 @@ class TestCli(unittest.TestCase):
         self.assertEqual(help_res.returncode, 0)
         self.assertIn("Examples:", help_res.stdout)
 
+        run_help = run_cli("run", "--help")
+        self.assertEqual(run_help.returncode, 0)
+        self.assertIn("--no-auto-paste", run_help.stdout)
+
         ver_res = run_cli("--version")
         self.assertEqual(ver_res.returncode, 0)
         self.assertIn("cliptray ", ver_res.stdout)
 
-    def test_list_json_and_limit_respects_flags(self) -> None:
+    def test_list_json_and_limit_respects_flags_for_text_and_images(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             data_dir = Path(tmp) / "data"
+            img_dir = data_dir / "cliptray" / "images"
+            img_dir.mkdir(parents=True)
+            (img_dir / "deadbeef.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+
             history_file = data_dir / "cliptray" / "history.json"
-            history_file.parent.mkdir(parents=True)
-            history_file.write_text(json.dumps(["one", "two", "three"]), encoding="utf-8")
+            history_file.write_text(
+                json.dumps(
+                    [
+                        {"kind": "image", "sha256": "deadbeef", "width": 32, "height": 16, "byte_size": 2048},
+                        "one",
+                        "two",
+                    ]
+                ),
+                encoding="utf-8",
+            )
 
             res = run_cli("list", "-n", "2", "--json", env_overrides={"XDG_DATA_HOME": str(data_dir)})
             self.assertEqual(res.returncode, 0, res.stderr)
             payload = json.loads(res.stdout)
-            self.assertEqual([item["text"] for item in payload], ["one", "two"])
+            self.assertEqual(payload[0]["kind"], "image")
+            self.assertEqual(payload[0]["width"], 32)
+            self.assertEqual(payload[1]["text"], "one")
 
     def test_list_invalid_limit_exits_two(self) -> None:
         res = run_cli("list", "-n", "0")
@@ -71,15 +89,16 @@ class TestCli(unittest.TestCase):
             self.assertEqual(json.loads(real.stdout)["cleared_count"], 2)
             self.assertEqual(json.loads(history_file.read_text(encoding="utf-8")), [])
 
-    def test_doctor_json_reports_expected_fields(self) -> None:
+    def test_doctor_json_reports_expected_fields_including_autopaste(self) -> None:
         res = run_cli(
             "doctor",
             "--json",
-            env_overrides={"XDG_CURRENT_DESKTOP": "KDE", "XDG_SESSION_TYPE": "wayland"},
+            env_overrides={"XDG_CURRENT_DESKTOP": "GNOME", "XDG_SESSION_TYPE": "wayland"},
         )
         self.assertEqual(res.returncode, 0, res.stderr)
         payload = json.loads(res.stdout)
-        self.assertEqual(payload["backend_mode"], "wayland-data-control")
+        self.assertEqual(payload["backend_mode"], "gnome-wayland")
+        self.assertTrue(payload["auto_paste"]["supported"])
         self.assertIn("tools", payload)
         self.assertIn("gnome", payload)
 
